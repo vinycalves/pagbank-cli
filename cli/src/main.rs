@@ -6,6 +6,7 @@ mod errors;
 mod output;
 mod pix;
 mod validators;
+mod webhook_signature;
 
 use clap::CommandFactory;
 use clap::Parser;
@@ -109,6 +110,42 @@ async fn main() -> anyhow::Result<()> {
                     std::process::exit(1);
                 }
                 Ok(())
+            }
+            cli::WebhooksAction::VerifyEcdsa {
+                public_key,
+                signature,
+                payload_file,
+            } => {
+                use std::io::Read;
+                let payload = if let Some(path) = payload_file {
+                    std::fs::read(&path)?
+                } else {
+                    let mut buf = Vec::new();
+                    std::io::stdin().read_to_end(&mut buf)?;
+                    buf
+                };
+                let mut valid = false;
+                let mut last_error = None;
+                for candidate in &signature {
+                    match webhook_signature::verify_ecdsa(&public_key, candidate, &payload) {
+                        Ok(true) => {
+                            valid = true;
+                            break;
+                        }
+                        Ok(false) => {}
+                        Err(e) => last_error = Some(e),
+                    }
+                }
+                if valid {
+                    output::print_success("Assinatura ECDSA válida!");
+                    Ok(())
+                } else {
+                    if let Some(e) = last_error {
+                        eprintln!("  Erro: {e}");
+                    }
+                    output::print_error("Assinatura ECDSA inválida");
+                    std::process::exit(1);
+                }
             }
         },
         cli::Commands::Completion { shell } => {

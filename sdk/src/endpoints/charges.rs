@@ -26,13 +26,18 @@ pub async fn capture(
     crate::models::parse_response(resp).await
 }
 
-pub async fn cancel(client: &PagBankClient, charge_id: &str) -> Result<Charge, PagBankError> {
-    let body = serde_json::json!({});
+pub async fn cancel(
+    client: &PagBankClient,
+    charge_id: &str,
+    body: Option<&serde_json::Value>,
+) -> Result<Charge, PagBankError> {
+    let empty_body = serde_json::json!({});
+    let payload = body.unwrap_or(&empty_body);
     let resp = client
         .post(
             Service::Main,
             &format!("/charges/{charge_id}/cancel"),
-            &body,
+            payload,
             &RequestOptions::default(),
         )
         .await?;
@@ -62,12 +67,15 @@ pub async fn get_costs(
     crate::models::parse_response(resp).await
 }
 
-pub async fn store_card(
-    client: &PagBankClient,
-    body: &serde_json::Value,
-) -> Result<serde_json::Value, PagBankError> {
+pub async fn store_card(client: &PagBankClient, card: &Card) -> Result<StoredCard, PagBankError> {
+    let body = serde_json::to_value(card)?;
     let resp = client
-        .post(Service::Main, "/cards", body, &RequestOptions::default())
+        .post(
+            Service::Main,
+            "/tokens/cards",
+            &body,
+            &RequestOptions::default(),
+        )
         .await?;
     crate::models::parse_response(resp).await
 }

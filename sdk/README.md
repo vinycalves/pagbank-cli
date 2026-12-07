@@ -26,7 +26,7 @@ de forma segura e tipada. Ela abstrai:
 
 ```toml
 [dependencies]
-pagbank-sdk = "0.1"
+pagbank-sdk = "0.3"
 ```
 
 ## Uso básico
@@ -150,7 +150,7 @@ use pagbank_sdk::models::*;
 |--------|---------|
 | `common` | Amount, Address, Phone, Item, Shipping, Split, QrCode, Link, PaginationParams |
 | `order` | Order, OrderCustomer, CreateOrderRequest, SubMerchant, Wallet |
-| `charge` | Charge, PaymentMethod, Card, Boleto, Pix, Fine, Interest, Discount, TokenData, AuthenticationMethod, Recurring, ChargeFees |
+| `charge` | Charge, PaymentMethod, Card, Boleto, Pix, Jsr, StoredCard, Fine, Interest, Discount, TokenData, AuthenticationMethod, Recurring, ChargeFees |
 | `chargeback` | Chargeback, ChargebackTransaction, Dispute, DisputeFile |
 | `plan` | Plan, PlanAmount, PlanInterval, PlanTrial, CreatePlanRequest |
 | `subscriber` | Subscriber, SubscriberPaymentMethod, CreateSubscriberRequest |
@@ -160,7 +160,7 @@ use pagbank_sdk::models::*;
 | `notification` | NotificationPreference |
 | `transfer` | Transfer, TransferAmount, TransferInstrument, TransferP2p, TransferPix |
 | `edi` | EdiMovements, EdiPagination |
-| `checkout` | Checkout, CreateCheckoutRequest |
+| `checkout` | Checkout, CheckoutItem, CheckoutCustomer, CheckoutPaymentMethod, CheckoutPaymentMethodConfig, CreateCheckoutRequest |
 | `clubpag` | ClubPagSettings, ClubPagBenefit, ClubPagCashback, ClubPagCoupon |
 | `connect` | ConnectApp, ConnectToken, CreateAppRequest |
 | `account` | Account, CreateAccountRequest |
@@ -193,10 +193,11 @@ use pagbank_sdk::endpoints;
 #### Cobranças
 | Função | HTTP | Caminho |
 |--------|------|---------|
+| `charges::get(client, id)` | GET | `/charges/{id}` |
 | `charges::capture(client, id, body)` | POST | `/charges/{id}/capture` |
-| `charges::cancel(client, id)` | POST | `/charges/{id}/cancel` |
+| `charges::cancel(client, id, body)` | POST | `/charges/{id}/cancel` |
 | `charges::get_costs(client, id)` | GET | `/charges/{id}/costs` |
-| `charges::store_card(client, body)` | POST | `/cards` |
+| `charges::store_card(client, card)` | POST | `/tokens/cards` |
 | `charges::create_3ds_session(client)` | POST | `/checkout-sdk/sessions` |
 
 #### Recorrência
@@ -239,9 +240,9 @@ use pagbank_sdk::endpoints;
 | `connect::create_token(client, body)` | POST | `/oauth2/token` |
 | `connect::refresh_token(client, body)` | POST | `/oauth2/token/refresh` |
 | `connect::revoke_token(client, body)` | POST | `/oauth2/token/revoke` |
-| `public_keys::create(client, type)` | POST | `/public-keys` |
-| `public_keys::get(client, id)` | GET | `/public-keys/{id}` |
-| `public_keys::update(client, id, body)` | PUT | `/public-keys/{id}` |
+| `public_keys::create(client, key_type)` | POST | `/public-keys` |
+| `public_keys::get(client, key_type)` | GET | `/public-keys/{type}` |
+| `public_keys::update(client, key_type)` | PUT | `/public-keys/{type}` |
 | `certificates::create(client, body)` | POST | `/certificates` |
 | `clubpag::get_settings(client)` | GET | `/clubpag/settings` |
 | `clubpag::list_benefits(client)` | GET | `/clubpag/benefits` |

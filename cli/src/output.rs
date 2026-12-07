@@ -1,4 +1,4 @@
-use comfy_table::{modifiers::UTF8_ROUND_CORNERS, presets::UTF8_FULL, Table};
+use comfy_table::{presets::UTF8_FULL, Cell, Color, Table};
 use serde_json::Value;
 
 pub fn print_json(value: &Value) {
@@ -7,15 +7,9 @@ pub fn print_json(value: &Value) {
 
 pub fn print_table(headers: &[&str], rows: Vec<Vec<String>>) {
     let mut table = Table::new();
-    table
-        .load_preset(UTF8_FULL)
-        .apply_modifier(UTF8_ROUND_CORNERS);
+    table.load_style(UTF8_FULL.with_rounded_corners());
 
-    table.set_header(
-        headers
-            .iter()
-            .map(|h| comfy_table::Cell::new(*h).fg(comfy_table::Color::Cyan)),
-    );
+    table.set_header(headers.iter().map(|h| Cell::new(*h).fg(Color::Cyan)));
 
     for row in rows {
         table.add_row(row);
@@ -25,12 +19,10 @@ pub fn print_table(headers: &[&str], rows: Vec<Vec<String>>) {
 
 pub fn print_object_table(title: &str, value: &Value) {
     let mut table = Table::new();
-    table
-        .load_preset(UTF8_FULL)
-        .apply_modifier(UTF8_ROUND_CORNERS);
+    table.load_style(UTF8_FULL.with_rounded_corners());
     table.set_header(vec![
-        comfy_table::Cell::new("Campo").fg(comfy_table::Color::Cyan),
-        comfy_table::Cell::new("Valor").fg(comfy_table::Color::Cyan),
+        Cell::new("Campo").fg(Color::Cyan),
+        Cell::new("Valor").fg(Color::Cyan),
     ]);
 
     if let Some(obj) = value.as_object() {

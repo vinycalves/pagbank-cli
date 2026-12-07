@@ -48,15 +48,19 @@ pub async fn handle_pix_order(
     }
 }
 
-fn extract_qr_base64_url(order: &Value) -> Option<String> {
-    for charge in order["charges"].as_array()? {
-        for link in charge["links"].as_array()? {
+fn find_qr_base64_link(list: &Value) -> Option<String> {
+    for entry in list.as_array()? {
+        for link in entry["links"].as_array()? {
             if link["rel"].as_str() == Some("QRCODE.BASE64") {
                 return link["href"].as_str().map(String::from);
             }
         }
     }
     None
+}
+
+fn extract_qr_base64_url(order: &Value) -> Option<String> {
+    find_qr_base64_link(&order["qr_codes"]).or_else(|| find_qr_base64_link(&order["charges"]))
 }
 
 fn save_png(b64: &str, path: &str) {
@@ -120,6 +124,22 @@ mod tests {
     fn extract_qr_base64_url_no_charges() {
         let order = serde_json::json!({});
         assert_eq!(extract_qr_base64_url(&order), None);
+    }
+
+    #[test]
+    fn extract_qr_base64_url_from_order_qr_codes() {
+        let order = serde_json::json!({
+            "qr_codes": [{
+                "links": [
+                    { "rel": "QRCODE.PNG", "href": "https://api.com/qrcode/abc/png" },
+                    { "rel": "QRCODE.BASE64", "href": "https://api.com/qrcode/abc/base64" }
+                ]
+            }]
+        });
+        assert_eq!(
+            extract_qr_base64_url(&order),
+            Some("https://api.com/qrcode/abc/base64".to_string())
+        );
     }
 
     #[test]
