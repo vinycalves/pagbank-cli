@@ -140,7 +140,7 @@ pub enum Commands {
         #[command(subcommand)]
         action: ClubPagAction,
     },
-    #[command(about = "Verificar autenticidade de webhooks via SHA-256")]
+    #[command(about = "Verificar autenticidade de webhooks (SHA-256 ou ECDSA)")]
     Webhooks {
         #[command(subcommand)]
         action: WebhooksAction,
@@ -211,23 +211,23 @@ pub enum ConfigAction {
 
 #[derive(Subcommand)]
 pub enum KeysAction {
-    #[command(about = "Criar nova chave pública para criptografia de cartão")]
+    #[command(about = "Criar nova chave pública (card ou webhook)")]
     Create {
         #[arg(
             long,
-            help = "Tipo da chave: CARD, ANDROID, IOS, WEB (define onde o cartão criptografado será usado)"
+            help = "Tipo da chave: card (criptografia/3DS) ou webhook (validação de notificações)"
         )]
         r#type: String,
     },
-    #[command(about = "Consultar chave pública pelo ID gerado na criação")]
+    #[command(about = "Consultar chave pública pelo tipo (card ou webhook)")]
     Get {
-        #[arg(help = "ID da chave pública (ex: 123e4567-e89b-12d3-a456-426614174000)")]
-        id: String,
+        #[arg(help = "Tipo da chave: card ou webhook")]
+        r#type: String,
     },
-    #[command(about = "Alterar chave pública existente")]
+    #[command(about = "Alterar (regenerar) a chave pública do tipo informado")]
     Update {
-        #[arg(help = "ID da chave pública a ser alterada")]
-        id: String,
+        #[arg(help = "Tipo da chave: card ou webhook")]
+        r#type: String,
     },
 }
 
@@ -360,7 +360,10 @@ pub enum OrdersAction {
             help = "Valor unitário do item em centavos (ex: 1000 = R$ 10,00)"
         )]
         item_amount: i64,
-        #[arg(long, help = "Método de pagamento: pix, credit_card, debit_card")]
+        #[arg(
+            long,
+            help = "Método de pagamento: pix, pagbank, credit_card, debit_card"
+        )]
         method: String,
         #[arg(
             long,
@@ -381,23 +384,58 @@ pub enum OrdersAction {
         installments: Option<i32>,
         #[arg(
             long,
+            help = "Nome exibido na fatura do cliente (soft descriptor, apenas cartão de crédito)"
+        )]
+        soft_descriptor: Option<String>,
+        #[arg(
+            long,
             help = "URL de notificação (webhook) para receber atualizações do pedido"
         )]
         notification_url: Option<String>,
         #[arg(
             long,
-            help = "Valor do QR Code PIX em centavos (necessário apenas se diferente do total)"
+            help = "Valor do QR Code Pagar com PagBank em centavos (método pagbank)"
         )]
         qr_amount: Option<i64>,
-        #[arg(long, help = "Exibir QR Code PIX no terminal (base64)")]
+        #[arg(
+            long,
+            help = "Data de expiração do QR Code (ISO 8601, ex: 2026-12-31T23:59:59-03:00)"
+        )]
+        qr_expiration: Option<String>,
+        #[arg(
+            long,
+            help = "Validade do QR Code PIX (ISO 8601, ex: 2026-12-31T23:59:59-03:00)"
+        )]
+        pix_expiration: Option<String>,
+        #[arg(
+            long,
+            help = "ID do vínculo de Pix Biometria (enrollment_id, retornado pelo PagBank)"
+        )]
+        pix_enrollment_id: Option<String>,
+        #[arg(long, help = "CPF do titular do vínculo de Pix Biometria")]
+        pix_user_tax_id: Option<String>,
+        #[arg(
+            long,
+            help = "Criptograma do cartão (para integradores sem certificação PCI; substitui os dados abertos do cartão)"
+        )]
+        card_encrypted: Option<String>,
+        #[arg(
+            long,
+            help = "Exibir QR Code (PIX ou Pagar com PagBank) no terminal (base64)"
+        )]
         pix: bool,
-        #[arg(long, num_args = 0..=1, help = "Salvar QR Code PIX como imagem PNG (padrão: qrcode-{id}.png)")]
+        #[arg(long, num_args = 0..=1, help = "Salvar QR Code como imagem PNG (padrão: qrcode-{id}.png)")]
         pix_save: Option<String>,
     },
     #[command(about = "Consultar pedido pelo ID PagBank")]
     Get {
         #[arg(help = "ID do pedido PagBank (ex: ORDE_XXXX-XXXX)")]
         id: String,
+    },
+    #[command(about = "Consultar pagamento (cobrança) pelo ID")]
+    Charge {
+        #[arg(help = "ID da cobrança (ex: CHAR_XXXX-XXXX)")]
+        charge_id: String,
     },
     #[command(about = "Buscar pedido por ID da cobrança (charge)")]
     List {
@@ -423,21 +461,44 @@ pub enum OrdersAction {
         card_holder_tax_id: Option<String>,
         #[arg(long, help = "Número de parcelas (apenas crédito)")]
         installments: Option<i32>,
+        #[arg(long, help = "Nome exibido na fatura do cliente (soft descriptor)")]
+        soft_descriptor: Option<String>,
         #[arg(
             long,
             help = "ID do cartão armazenado anteriormente (alternativa ao número)"
         )]
         card_id: Option<String>,
+        #[arg(
+            long,
+            help = "Criptograma do cartão (para integradores sem certificação PCI)"
+        )]
+        card_encrypted: Option<String>,
+        #[arg(long, help = "Validade do QR Code PIX (ISO 8601)")]
+        pix_expiration: Option<String>,
+        #[arg(long, help = "ID do vínculo de Pix Biometria (enrollment_id)")]
+        pix_enrollment_id: Option<String>,
+        #[arg(long, help = "CPF do titular do vínculo de Pix Biometria")]
+        pix_user_tax_id: Option<String>,
     },
     #[command(about = "Capturar pagamento autorizado")]
     Capture {
         #[arg(help = "ID da cobrança (charge) a ser capturada")]
         charge_id: String,
+        #[arg(
+            long,
+            help = "Valor a capturar em centavos (omita para capturar o valor total)"
+        )]
+        amount: Option<i64>,
     },
-    #[command(about = "Cancelar pagamento")]
+    #[command(about = "Cancelar pagamento (estorno total ou parcial)")]
     Cancel {
         #[arg(help = "ID da cobrança (charge) a ser cancelada")]
         charge_id: String,
+        #[arg(
+            long,
+            help = "Valor a estornar em centavos (omita para estornar o valor total)"
+        )]
+        amount: Option<i64>,
     },
     #[command(about = "Consultar divisão do pagamento (splits)")]
     Split {
@@ -458,38 +519,94 @@ pub enum OrdersAction {
     ThreeDsSession,
     #[command(about = "Validar e armazenar cartão para uso futuro")]
     CardStore {
-        #[arg(long, help = "Número do cartão")]
-        number: String,
-        #[arg(long, help = "Mês de validade")]
-        exp_month: i32,
-        #[arg(long, help = "Ano de validade")]
-        exp_year: i32,
-        #[arg(long, help = "Código de segurança (CVV)")]
-        security_code: String,
+        #[arg(long, help = "Número do cartão (apenas integradores PCI)")]
+        number: Option<String>,
+        #[arg(
+            long,
+            help = "Criptograma do cartão (integradores sem PCI; substitui os dados abertos)"
+        )]
+        encrypted: Option<String>,
+        #[arg(long, help = "Mês de validade (apenas integradores PCI)")]
+        exp_month: Option<i32>,
+        #[arg(long, help = "Ano de validade (apenas integradores PCI)")]
+        exp_year: Option<i32>,
+        #[arg(long, help = "Código de segurança (CVV, apenas integradores PCI)")]
+        security_code: Option<String>,
         #[arg(long, help = "Nome do titular do cartão")]
-        holder_name: String,
+        holder_name: Option<String>,
         #[arg(long, help = "CPF/CNPJ do titular do cartão")]
-        holder_tax_id: String,
+        holder_tax_id: Option<String>,
     },
 }
 
 #[derive(Subcommand)]
+#[allow(clippy::large_enum_variant)]
 pub enum CheckoutsAction {
     #[command(about = "Criar um checkout personalizado")]
     Create {
-        #[arg(long, help = "Nome do checkout (ex: 'Checkout Loja Virtual')")]
-        name: String,
-        #[arg(long, help = "Valor total em centavos (ex: 1990 = R$ 19,90)")]
-        amount: i64,
-        #[arg(long, help = "Descrição do checkout")]
-        description: Option<String>,
-        #[arg(long, help = "URL para redirecionar o cliente após o pagamento")]
-        redirect_url: Option<String>,
+        #[arg(long, help = "Identificador do checkout no seu sistema")]
+        reference_id: Option<String>,
+        #[arg(long, help = "Nome do produto/serviço")]
+        item: String,
+        #[arg(long, default_value = "1", help = "Quantidade do item")]
+        item_qty: i32,
+        #[arg(long, help = "Valor unitário do item em centavos (ex: 1990)")]
+        item_amount: i64,
+        #[arg(long, help = "Descrição do item")]
+        item_description: Option<String>,
+        #[arg(long, help = "URL da imagem do item (PNG/JPG, máx. 15 MB)")]
+        item_image_url: Option<String>,
+        #[arg(long, help = "Nome do cliente")]
+        customer_name: Option<String>,
+        #[arg(long, help = "E-mail do cliente")]
+        customer_email: Option<String>,
+        #[arg(long, help = "CPF/CNPJ do cliente")]
+        customer_tax_id: Option<String>,
+        #[arg(long, help = "DDI do telefone do cliente (ex: +55)")]
+        customer_phone_country: Option<String>,
+        #[arg(long, help = "DDD do telefone do cliente")]
+        customer_phone_area: Option<String>,
+        #[arg(long, help = "Número do telefone do cliente")]
+        customer_phone_number: Option<String>,
         #[arg(
             long,
-            help = "Métodos de pagamento aceitos (ex: 'CREDIT_CARD,BOLETO,PIX')"
+            help = "Permitir alteração dos dados do cliente no checkout (padrão: true)"
+        )]
+        customer_modifiable: Option<bool>,
+        #[arg(long, help = "Valor adicional em centavos")]
+        additional_amount: Option<i64>,
+        #[arg(long, help = "Valor de desconto em centavos")]
+        discount_amount: Option<i64>,
+        #[arg(long, help = "Nome exibido na fatura do cartão (máx. 17 caracteres)")]
+        soft_descriptor: Option<String>,
+        #[arg(long, help = "URL para redirecionar após o pagamento")]
+        redirect_url: Option<String>,
+        #[arg(long, help = "Tempo de espera do redirect em segundos (máx. 120)")]
+        redirect_waiting_time: Option<i32>,
+        #[arg(long, help = "URL para retornar à loja após pagar ou cancelar")]
+        return_url: Option<String>,
+        #[arg(long, help = "URL de notificação de atualizações do checkout")]
+        notification_url: Option<String>,
+        #[arg(long, help = "URL de notificação de atualizações do pagamento")]
+        payment_notification_url: Option<String>,
+        #[arg(
+            long,
+            help = "Data de expiração do checkout (ISO 8601; padrão: criação + 2h)"
+        )]
+        expiration_date: Option<String>,
+        #[arg(
+            long,
+            help = "Métodos aceitos separados por vírgula: CREDIT_CARD, DEBIT_CARD, BOLETO, PIX"
         )]
         payment_methods: Option<String>,
+        #[arg(
+            long,
+            value_parser = ["FIXED", "FREE", "CALCULATE"],
+            help = "Tipo de frete: FIXED, FREE ou CALCULATE"
+        )]
+        shipping_type: Option<String>,
+        #[arg(long, help = "Valor do frete em centavos (obrigatório se FIXED)")]
+        shipping_amount: Option<i64>,
     },
     #[command(about = "Consultar checkout pelo ID")]
     Get {
@@ -862,7 +979,7 @@ pub enum RetriesAction {
 
 #[derive(Subcommand)]
 pub enum WebhooksAction {
-    #[command(about = "Verificar assinatura SHA-256 de um webhook recebido")]
+    #[command(about = "Verificar assinatura SHA-256 (modelo antigo) de um webhook")]
     Verify {
         #[arg(long, help = "Token do webhook (configurado no painel PagBank)")]
         token: String,
@@ -871,6 +988,22 @@ pub enum WebhooksAction {
             help = "Assinatura SHA-256 recebida no header x-authenticity-token"
         )]
         signature: String,
+        #[arg(help = "Arquivo contendo o payload bruto do webhook (ou ler da stdin)")]
+        payload_file: Option<String>,
+    },
+    #[command(about = "Verificar assinatura ECDSA (x-payload-signature) de um webhook")]
+    VerifyEcdsa {
+        #[arg(
+            long,
+            help = "Chave pública do tipo webhook (Base64 X.509 ou PEM) obtida em 'pb keys get webhook'"
+        )]
+        public_key: String,
+        #[arg(
+            long,
+            value_delimiter = ',',
+            help = "Assinatura(s) Base64 do header x-payload-signature (separe múltiplas por vírgula)"
+        )]
+        signature: Vec<String>,
         #[arg(help = "Arquivo contendo o payload bruto do webhook (ou ler da stdin)")]
         payload_file: Option<String>,
     },
@@ -1155,6 +1288,229 @@ mod tests {
             Commands::Invoices {
                 action: InvoicesAction::GetRefund { refund_id },
             } => assert_eq!(refund_id, "REFU_1"),
+            _ => panic!("comando inesperado"),
+        }
+    }
+
+    #[test]
+    fn parse_orders_charge() {
+        let cli = Cli::try_parse_from(["pb", "orders", "charge", "CHAR_1"]).unwrap();
+        match cli.command {
+            Commands::Orders {
+                action: OrdersAction::Charge { charge_id },
+            } => assert_eq!(charge_id, "CHAR_1"),
+            _ => panic!("comando inesperado"),
+        }
+    }
+
+    #[test]
+    fn parse_orders_capture_with_amount() {
+        let cli =
+            Cli::try_parse_from(["pb", "orders", "capture", "CHAR_1", "--amount", "500"]).unwrap();
+        match cli.command {
+            Commands::Orders {
+                action: OrdersAction::Capture { charge_id, amount },
+            } => {
+                assert_eq!(charge_id, "CHAR_1");
+                assert_eq!(amount, Some(500));
+            }
+            _ => panic!("comando inesperado"),
+        }
+    }
+
+    #[test]
+    fn parse_orders_cancel_without_amount() {
+        let cli = Cli::try_parse_from(["pb", "orders", "cancel", "CHAR_1"]).unwrap();
+        match cli.command {
+            Commands::Orders {
+                action: OrdersAction::Cancel { charge_id, amount },
+            } => {
+                assert_eq!(charge_id, "CHAR_1");
+                assert_eq!(amount, None);
+            }
+            _ => panic!("comando inesperado"),
+        }
+    }
+
+    #[test]
+    fn parse_orders_create_pagbank() {
+        let cli = Cli::try_parse_from([
+            "pb",
+            "orders",
+            "create",
+            "--customer-name",
+            "Jose Silva",
+            "--customer-email",
+            "jose@test.com",
+            "--customer-tax-id",
+            "12345678909",
+            "--item",
+            "Produto",
+            "--item-amount",
+            "130",
+            "--method",
+            "pagbank",
+        ])
+        .unwrap();
+        match cli.command {
+            Commands::Orders {
+                action: OrdersAction::Create { method, .. },
+            } => assert_eq!(method, "pagbank"),
+            _ => panic!("comando inesperado"),
+        }
+    }
+
+    #[test]
+    fn parse_orders_create_pix_biometria() {
+        let cli = Cli::try_parse_from([
+            "pb",
+            "orders",
+            "create",
+            "--customer-name",
+            "Jose Silva",
+            "--customer-email",
+            "jose@test.com",
+            "--customer-tax-id",
+            "12345678909",
+            "--item",
+            "Produto",
+            "--item-amount",
+            "100",
+            "--method",
+            "pix",
+            "--pix-expiration",
+            "2026-12-31T23:59:59-03:00",
+            "--pix-enrollment-id",
+            "ENRO_xxx",
+            "--pix-user-tax-id",
+            "76109277673",
+        ])
+        .unwrap();
+        match cli.command {
+            Commands::Orders {
+                action:
+                    OrdersAction::Create {
+                        pix_expiration,
+                        pix_enrollment_id,
+                        pix_user_tax_id,
+                        ..
+                    },
+            } => {
+                assert_eq!(pix_expiration.as_deref(), Some("2026-12-31T23:59:59-03:00"));
+                assert_eq!(pix_enrollment_id.as_deref(), Some("ENRO_xxx"));
+                assert_eq!(pix_user_tax_id.as_deref(), Some("76109277673"));
+            }
+            _ => panic!("comando inesperado"),
+        }
+    }
+
+    #[test]
+    fn parse_orders_card_store_encrypted() {
+        let cli = Cli::try_parse_from([
+            "pb",
+            "orders",
+            "card-store",
+            "--encrypted",
+            "criptograma",
+            "--holder-name",
+            "Jose da Silva",
+        ])
+        .unwrap();
+        match cli.command {
+            Commands::Orders {
+                action:
+                    OrdersAction::CardStore {
+                        encrypted,
+                        number,
+                        holder_name,
+                        ..
+                    },
+            } => {
+                assert_eq!(encrypted.as_deref(), Some("criptograma"));
+                assert!(number.is_none());
+                assert_eq!(holder_name.as_deref(), Some("Jose da Silva"));
+            }
+            _ => panic!("comando inesperado"),
+        }
+    }
+
+    #[test]
+    fn parse_checkouts_create() {
+        let cli = Cli::try_parse_from([
+            "pb",
+            "checkouts",
+            "create",
+            "--item",
+            "Produto",
+            "--item-amount",
+            "500",
+            "--payment-methods",
+            "PIX,BOLETO",
+            "--shipping-type",
+            "FIXED",
+            "--shipping-amount",
+            "200",
+        ])
+        .unwrap();
+        match cli.command {
+            Commands::Checkouts {
+                action:
+                    CheckoutsAction::Create {
+                        item,
+                        item_amount,
+                        payment_methods,
+                        shipping_type,
+                        shipping_amount,
+                        ..
+                    },
+            } => {
+                assert_eq!(item, "Produto");
+                assert_eq!(item_amount, 500);
+                assert_eq!(payment_methods.as_deref(), Some("PIX,BOLETO"));
+                assert_eq!(shipping_type.as_deref(), Some("FIXED"));
+                assert_eq!(shipping_amount, Some(200));
+            }
+            _ => panic!("comando inesperado"),
+        }
+    }
+
+    #[test]
+    fn parse_keys_get_type() {
+        let cli = Cli::try_parse_from(["pb", "keys", "get", "webhook"]).unwrap();
+        match cli.command {
+            Commands::Keys {
+                action: KeysAction::Get { r#type },
+            } => assert_eq!(r#type, "webhook"),
+            _ => panic!("comando inesperado"),
+        }
+    }
+
+    #[test]
+    fn parse_webhooks_verify_ecdsa_multiple_signatures() {
+        let cli = Cli::try_parse_from([
+            "pb",
+            "webhooks",
+            "verify-ecdsa",
+            "--public-key",
+            "chave",
+            "--signature",
+            "assinatura1,assinatura2",
+            "payload.json",
+        ])
+        .unwrap();
+        match cli.command {
+            Commands::Webhooks {
+                action:
+                    WebhooksAction::VerifyEcdsa {
+                        public_key,
+                        signature,
+                        payload_file,
+                    },
+            } => {
+                assert_eq!(public_key, "chave");
+                assert_eq!(signature, vec!["assinatura1", "assinatura2"]);
+                assert_eq!(payload_file.as_deref(), Some("payload.json"));
+            }
             _ => panic!("comando inesperado"),
         }
     }

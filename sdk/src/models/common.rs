@@ -11,6 +11,44 @@ pub fn default_currency() -> String {
     "BRL".to_string()
 }
 
+/// Aceita um valor que a API retorna ora como string (`"20000"`), ora como
+/// inteiro (`20000`), sempre expondo `Option<String>`.
+pub fn de_string_or_int_opt<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::de;
+    struct StringOrInt;
+    impl<'de> de::Visitor<'de> for StringOrInt {
+        type Value = Option<String>;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("string, integer or null")
+        }
+        fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+            Ok(Some(v.to_string()))
+        }
+        fn visit_i64<E: de::Error>(self, v: i64) -> Result<Self::Value, E> {
+            Ok(Some(v.to_string()))
+        }
+        fn visit_u64<E: de::Error>(self, v: u64) -> Result<Self::Value, E> {
+            Ok(Some(v.to_string()))
+        }
+        fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_some<D2>(self, deserializer: D2) -> Result<Self::Value, D2::Error>
+        where
+            D2: de::Deserializer<'de>,
+        {
+            deserializer.deserialize_any(StringOrInt)
+        }
+    }
+    deserializer.deserialize_option(StringOrInt)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AmountSummary {
     pub value: i64,
@@ -83,7 +121,7 @@ pub struct Link {
     pub href: String,
     #[serde(default = "default_media")]
     pub media: String,
-    #[serde(rename = "type")]
+    #[serde(default, alias = "method", rename = "type")]
     pub link_type: String,
 }
 
@@ -313,5 +351,20 @@ mod tests {
         let json = r#"{"rel": "self", "href": "https://example.com", "type": "GET"}"#;
         let link: Link = serde_json::from_str(json).unwrap();
         assert_eq!(link.media, "application/json");
+    }
+
+    #[test]
+    fn link_accepts_method_instead_of_type() {
+        let json = r#"{"rel": "PAY", "href": "https://example.com", "method": "GET"}"#;
+        let link: Link = serde_json::from_str(json).unwrap();
+        assert_eq!(link.link_type, "GET");
+        assert_eq!(link.media, "application/json");
+    }
+
+    #[test]
+    fn link_accepts_missing_type_and_method() {
+        let json = r#"{"rel": "SELF", "href": "https://example.com"}"#;
+        let link: Link = serde_json::from_str(json).unwrap();
+        assert_eq!(link.link_type, "");
     }
 }

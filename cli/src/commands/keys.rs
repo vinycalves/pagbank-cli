@@ -12,7 +12,9 @@ pub async fn run(
 
     match action {
         KeysAction::Create { r#type } => {
-            let result = pagbank_sdk::endpoints::public_keys::create(&client, &r#type).await?;
+            let key_type =
+                crate::errors::normalize_key_type(&r#type).map_err(anyhow::Error::msg)?;
+            let result = pagbank_sdk::endpoints::public_keys::create(&client, key_type).await?;
             let val = serde_json::to_value(result)?;
             match output_fmt {
                 crate::cli::OutputFormat::Json => output::print_json(&val),
@@ -22,8 +24,10 @@ pub async fn run(
             }
             Ok(())
         }
-        KeysAction::Get { id } => {
-            let result = pagbank_sdk::endpoints::public_keys::get(&client, &id).await?;
+        KeysAction::Get { r#type } => {
+            let key_type =
+                crate::errors::normalize_key_type(&r#type).map_err(anyhow::Error::msg)?;
+            let result = pagbank_sdk::endpoints::public_keys::get(&client, key_type).await?;
             let val = serde_json::to_value(result)?;
             match output_fmt {
                 crate::cli::OutputFormat::Json => output::print_json(&val),
@@ -33,9 +37,10 @@ pub async fn run(
             }
             Ok(())
         }
-        KeysAction::Update { id } => {
-            let body = serde_json::json!({});
-            let result = pagbank_sdk::endpoints::public_keys::update(&client, &id, &body).await?;
+        KeysAction::Update { r#type } => {
+            let key_type =
+                crate::errors::normalize_key_type(&r#type).map_err(anyhow::Error::msg)?;
+            let result = pagbank_sdk::endpoints::public_keys::update(&client, key_type).await?;
             let val = serde_json::to_value(result)?;
             match output_fmt {
                 crate::cli::OutputFormat::Json => output::print_json(&val),

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Verifica se uma release foi publicada em todos os canais.
-# Uso: ./scripts/verify-release.sh 0.2.0
+# Uso: ./scripts/verify-release.sh 0.3.0
 # Opcional: CHECK_LOCAL=1 para validar também o binário `pb` local.
 
 VERSION="${1:-}"
@@ -13,7 +13,7 @@ UA="pagbank-cli-verify-release/1.0"
 
 if [ -z "$VERSION" ]; then
   echo "Uso: $0 <versão>"
-  echo "Exemplo: $0 0.2.0"
+  echo "Exemplo: $0 0.3.0"
   exit 1
 fi
 VERSION="${VERSION#v}"

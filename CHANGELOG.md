@@ -21,6 +21,66 @@ e este projeto adere ao [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-07
+
+### Added
+- **Pix Biometria**: `charges.payment_method.pix.jsr` com `--pix-enrollment-id` e
+  `--pix-user-tax-id` em `pb orders create` e `pb orders pay`
+- **Pagar com PagBank**: método `pagbank` em `pb orders create` gera `qr_codes`
+  com `arrangements: ["PAGBANK"]` (carteira digital), com `--qr-amount` e
+  `--qr-expiration`
+- Validade do QR Code PIX configurável via `--pix-expiration`
+- `pb orders charge <charge_id>` para consultar um pagamento (`GET /charges/{id}`)
+- **Webhooks**: `pb webhooks verify-ecdsa` valida `x-payload-signature` com
+  ECDSA P-256/SHA-256 e chave pública `webhook`
+- Captura e cancelamento parciais: `--amount` em `pb orders capture` e
+  `pb orders cancel`
+- `--soft-descriptor` em `pb orders create` e `pb orders pay`
+- `--card-encrypted` em `pb orders create` e `pb orders pay` para integradores
+  sem certificação PCI
+- `--encrypted` em `pb orders card-store` para tokenização sem PCI
+- **Checkout**: `pb checkouts create` atualizado para o contrato atual da API
+  (`items` obrigatório, cliente, frete, `payment_methods` como objetos,
+  notificações, expiração e `return_url`)
+- Modelos `Checkout`, `CheckoutItem`, `CheckoutCustomer`,
+  `CheckoutPaymentMethod` e `CreateCheckoutRequest` atualizados
+- **Chaves públicas**: tipos `card` e `webhook`; criação, consulta e alteração
+  agora usam o tipo no caminho (`/public-keys/{type}`)
+- Modelos `Jsr` (Pix Biometria), `StoredCard` (tokenização) e campo
+  `Charge.qr_code` (objeto único retornado pela API)
+- Campos `Card.encrypted`, `Pix.expiration_date` e `Charge.metadata`
+
+### Changed
+- `pb orders card-store` usa `POST /tokens/cards` com corpo plano (antes usava
+  `POST /cards` com o cartão dentro do objeto `card`)
+- `pb keys get` e `pb keys update` recebem o tipo (`card`/`webhook`) em vez de ID
+- `charges::store_card` retorna `StoredCard` tipado
+- `charges::cancel` aceita corpo opcional com valor parcial
+- Pedidos com `--item-qty` maior que 1 calculam a cobrança pelo total
+  (valor unitário × quantidade)
+- `--qr-amount` agora é exclusivo do método `pagbank`; para PIX use
+  `--pix-expiration`
+- Dependências atualizadas: reqwest 0.13.5, clap 4.6.10, comfy-table 8, dirs 7,
+  base64 0.23, toml 1.2, tokio 1.54, uuid 1.29, entre outras
+- Adicionada `p256` para verificação ECDSA dos webhooks
+- Removidas dependências não utilizadas: `colored`, `qrcode`, `reqwest` (CLI) e
+  `chrono` (SDK)
+
+### Fixed
+- Endpoint de tokenização de cartão desatualizado (`/cards` → `/tokens/cards`)
+- Contrato de criação de Checkout desatualizado (`name`/`amount` → `items`)
+- `Link` não aceitava `method` (usado nos links de Checkout) e quebrava a
+  desserialização quando `type` estava ausente
+- `PublicKey.created_at` numérico quebrava a desserialização da chave
+- `payment_response.code` numérico quebrava a desserialização do pagamento
+- QR Code de `qr_codes` (Pagar com PagBank) não era encontrado por
+  `--pix`/`--pix-save`
+- Erros da API sem `code` em `error_messages` agora usam `message` como código
+
+### Toolchain
+- Rust 1.100: `rust-toolchain.toml`, `mise.toml`, `rust-version` no workspace e
+  toolchain fixada no CI
+
 ## [0.2.0] - 2026-11-08
 
 ### Added

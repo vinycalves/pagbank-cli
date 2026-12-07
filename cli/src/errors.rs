@@ -161,24 +161,148 @@ pub fn validate_order_create(
     method: &str,
     qr_amount: Option<i64>,
     card: Option<&crate::validators::CardInfo>,
+    card_encrypted: Option<&str>,
 ) -> Result<(), String> {
     match method.to_lowercase().as_str() {
         "pix" => {
+            if qr_amount.is_some() {
+                return Err(
+                    "--qr-amount é exclusivo do método pagbank; para PIX use --pix-expiration"
+                        .to_string(),
+                );
+            }
+            Ok(())
+        }
+        "pagbank" => {
             if let Some(qa) = qr_amount {
                 crate::validators::validate_amount(qa, "qr_amount")?;
             }
             Ok(())
         }
         "credit_card" | "debit_card" => {
-            if let Some(card) = card {
-                crate::validators::validate_card(card)?;
+            if card.is_some() && card_encrypted.is_some() {
+                return Err(
+                    "informe apenas um: dados abertos do cartão (--card-number) ou --card-encrypted"
+                        .to_string(),
+                );
+            }
+            if let Some(encrypted) = card_encrypted {
+                if encrypted.trim().is_empty() {
+                    return Err("--card-encrypted não pode ser vazio".to_string());
+                }
+                return Ok(());
+            }
+            match card {
+                Some(card) => crate::validators::validate_card(card),
+                None => Err(
+                    "dados do cartão não informados. Use --card-number (PCI) ou --card-encrypted"
+                        .to_string(),
+                ),
+            }
+        }
+        _ => Err(format!(
+            "método de pagamento inválido: {method}. Use pix, pagbank, credit_card ou debit_card"
+        )),
+    }
+}
+
+pub fn validate_pix_jsr_pair(
+    enrollment_id: &Option<String>,
+    user_tax_id: &Option<String>,
+) -> Result<(), String> {
+    match (enrollment_id, user_tax_id) {
+        (Some(_), Some(_)) | (None, None) => Ok(()),
+        _ => Err("Pix Biometria exige --pix-enrollment-id e --pix-user-tax-id juntos".to_string()),
+    }
+}
+
+pub fn validate_card_store(
+    encrypted: &Option<String>,
+    number: &Option<String>,
+    exp_month: Option<i32>,
+    exp_year: Option<i32>,
+    security_code: &Option<String>,
+) -> Result<(), String> {
+    match (encrypted, number) {
+        (Some(_), Some(_)) => {
+            Err("informe apenas um: --encrypted (sem PCI) ou --number (PCI)".to_string())
+        }
+        (None, None) => Err("informe --encrypted (sem PCI) ou --number (PCI)".to_string()),
+        (Some(encrypted), None) => {
+            if encrypted.trim().is_empty() {
+                return Err("--encrypted não pode ser vazio".to_string());
             }
             Ok(())
         }
+        (None, Some(number)) => crate::validators::validate_card(&crate::validators::CardInfo {
+            number,
+            exp_month,
+            exp_year,
+            cvv: security_code.as_deref(),
+        }),
+    }
+}
+
+pub fn normalize_key_type(key_type: &str) -> Result<&'static str, String> {
+    match key_type.to_lowercase().as_str() {
+        "card" => Ok("card"),
+        "webhook" => Ok("webhook"),
         _ => Err(format!(
-            "método de pagamento inválido: {method}. Use pix, credit_card ou debit_card"
+            "tipo de chave inválido: {key_type}. Use 'card' (criptografia/3DS) ou 'webhook' (notificações)"
         )),
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn validate_checkout_create(
+    customer_modifiable: Option<bool>,
+    customer_name: &Option<String>,
+    customer_email: &Option<String>,
+    customer_tax_id: &Option<String>,
+    shipping_type: &Option<String>,
+    shipping_amount: Option<i64>,
+    payment_methods: &Option<String>,
+) -> Result<(), String> {
+    let missing_customer = customer_name.as_deref().unwrap_or("").trim().is_empty()
+        || customer_email.as_deref().unwrap_or("").trim().is_empty()
+        || customer_tax_id.as_deref().unwrap_or("").trim().is_empty();
+    if customer_modifiable == Some(false) && missing_customer {
+        return Err(
+            "--customer-modifiable false exige --customer-name, --customer-email e --customer-tax-id"
+                .to_string(),
+        );
+    }
+    if let Some(email) = customer_email {
+        crate::validators::validate_email(email)?;
+    }
+    if let Some(tax_id) = customer_tax_id {
+        crate::validators::validate_tax_id(tax_id)?;
+    }
+    if let Some(shipping_type) = shipping_type {
+        match shipping_type.as_str() {
+            "FIXED" => match shipping_amount {
+                Some(value) => crate::validators::validate_amount(value, "shipping_amount")?,
+                None => {
+                    return Err("--shipping-type FIXED exige --shipping-amount".to_string());
+                }
+            },
+            "FREE" | "CALCULATE" => {}
+            other => return Err(format!("tipo de frete inválido: {other}")),
+        }
+    }
+    if let Some(methods) = payment_methods {
+        for method in methods.split(',').map(str::trim).filter(|m| !m.is_empty()) {
+            if !matches!(
+                method.to_uppercase().as_str(),
+                "CREDIT_CARD" | "DEBIT_CARD" | "BOLETO" | "PIX"
+            ) {
+                return Err(format!(
+                    "método de pagamento inválido: {method}. Use CREDIT_CARD, DEBIT_CARD, BOLETO ou PIX"
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -339,19 +463,32 @@ mod tests {
 
     #[test]
     fn validate_order_create_pix_without_qr() {
-        let result = validate_order_create("pix", None, None);
+        let result = validate_order_create("pix", None, None, None);
         assert!(result.is_ok());
     }
 
     #[test]
-    fn validate_order_create_pix_with_qr() {
-        let result = validate_order_create("pix", Some(100), None);
+    fn validate_order_create_pix_rejects_qr_amount() {
+        let result = validate_order_create("pix", Some(100), None, None);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("qr-amount"));
+    }
+
+    #[test]
+    fn validate_order_create_pagbank_without_amount() {
+        let result = validate_order_create("pagbank", None, None, None);
         assert!(result.is_ok());
     }
 
     #[test]
-    fn validate_order_create_pix_with_invalid_qr() {
-        let result = validate_order_create("pix", Some(0), None);
+    fn validate_order_create_pagbank_with_amount() {
+        let result = validate_order_create("pagbank", Some(130), None, None);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn validate_order_create_pagbank_with_invalid_amount() {
+        let result = validate_order_create("pagbank", Some(0), None, None);
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("qr_amount"));
     }
@@ -364,7 +501,7 @@ mod tests {
             exp_year: Some(2027),
             cvv: Some("123"),
         };
-        let result = validate_order_create("credit_card", None, Some(&card));
+        let result = validate_order_create("credit_card", None, Some(&card), None);
         assert!(result.is_ok());
     }
 
@@ -376,14 +513,194 @@ mod tests {
             exp_year: Some(2027),
             cvv: Some("123"),
         };
-        let result = validate_order_create("credit_card", None, Some(&card));
+        let result = validate_order_create("credit_card", None, Some(&card), None);
         assert!(result.is_err());
     }
 
     #[test]
+    fn validate_order_create_credit_card_encrypted() {
+        let result = validate_order_create("credit_card", None, None, Some("criptograma"));
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn validate_order_create_credit_card_encrypted_and_open() {
+        let card = crate::validators::CardInfo {
+            number: "4242424242424242",
+            exp_month: Some(12),
+            exp_year: Some(2027),
+            cvv: Some("123"),
+        };
+        let result = validate_order_create("credit_card", None, Some(&card), Some("criptograma"));
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("apenas um"));
+    }
+
+    #[test]
+    fn validate_order_create_credit_card_without_data() {
+        let result = validate_order_create("credit_card", None, None, None);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("dados do cartão"));
+    }
+
+    #[test]
     fn validate_order_create_invalid_method() {
-        let result = validate_order_create("boleto", None, None);
+        let result = validate_order_create("boleto", None, None, None);
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("método"));
+    }
+
+    #[test]
+    fn validate_pix_jsr_pair_both() {
+        let result = validate_pix_jsr_pair(
+            &Some("ENRO_1".to_string()),
+            &Some("76109277673".to_string()),
+        );
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn validate_pix_jsr_pair_none() {
+        let result = validate_pix_jsr_pair(&None, &None);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn validate_pix_jsr_pair_incomplete() {
+        let result = validate_pix_jsr_pair(&Some("ENRO_1".to_string()), &None);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("juntos"));
+    }
+
+    #[test]
+    fn validate_card_store_encrypted() {
+        let result =
+            validate_card_store(&Some("criptograma".to_string()), &None, None, None, &None);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn validate_card_store_open_card() {
+        let result = validate_card_store(
+            &None,
+            &Some("4242424242424242".to_string()),
+            Some(12),
+            Some(2027),
+            &Some("123".to_string()),
+        );
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn validate_card_store_missing_data() {
+        let result = validate_card_store(&None, &None, None, None, &None);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("--encrypted"));
+    }
+
+    #[test]
+    fn validate_card_store_both_forms() {
+        let result = validate_card_store(
+            &Some("criptograma".to_string()),
+            &Some("4242424242424242".to_string()),
+            Some(12),
+            Some(2027),
+            &Some("123".to_string()),
+        );
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("apenas um"));
+    }
+
+    #[test]
+    fn validate_checkout_create_minimal() {
+        let result = validate_checkout_create(None, &None, &None, &None, &None, None, &None);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn validate_checkout_create_requires_customer_when_fixed() {
+        let result = validate_checkout_create(
+            Some(false),
+            &Some("Jose".to_string()),
+            &Some("jose@test.com".to_string()),
+            &None,
+            &None,
+            None,
+            &None,
+        );
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("customer-tax-id"));
+    }
+
+    #[test]
+    fn validate_checkout_create_validates_email() {
+        let result = validate_checkout_create(
+            None,
+            &None,
+            &Some("email-invalido".to_string()),
+            &None,
+            &None,
+            None,
+            &None,
+        );
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("e-mail"));
+    }
+
+    #[test]
+    fn validate_checkout_create_fixed_shipping_requires_amount() {
+        let result = validate_checkout_create(
+            None,
+            &None,
+            &None,
+            &None,
+            &Some("FIXED".to_string()),
+            None,
+            &None,
+        );
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("shipping-amount"));
+    }
+
+    #[test]
+    fn validate_checkout_create_rejects_invalid_payment_method() {
+        let result = validate_checkout_create(
+            None,
+            &None,
+            &None,
+            &None,
+            &None,
+            None,
+            &Some("CREDIT_CARD,PIX,TED".to_string()),
+        );
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("TED"));
+    }
+
+    #[test]
+    fn validate_checkout_create_accepts_valid_payment_methods() {
+        let result = validate_checkout_create(
+            None,
+            &None,
+            &None,
+            &None,
+            &None,
+            None,
+            &Some("CREDIT_CARD,DEBIT_CARD,BOLETO,PIX".to_string()),
+        );
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn normalize_key_type_accepts_card_and_webhook() {
+        assert_eq!(normalize_key_type("card").unwrap(), "card");
+        assert_eq!(normalize_key_type("WEBHOOK").unwrap(), "webhook");
+    }
+
+    #[test]
+    fn normalize_key_type_rejects_legacy_types() {
+        assert!(normalize_key_type("CARD_ANDROID").is_err());
+        assert!(normalize_key_type("IOS").is_err());
+        assert!(normalize_key_type("").is_err());
     }
 }

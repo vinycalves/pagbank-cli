@@ -283,8 +283,11 @@ fn parse_error_body(status: u16, body: &str) -> PagBankError {
                 json.get("error_messages")
                     .and_then(|v| v.as_array())
                     .and_then(|arr| arr.first())
-                    .and_then(|e| e.get("code"))
-                    .and_then(|v| v.as_str())
+                    .and_then(|e| {
+                        e.get("code")
+                            .or_else(|| e.get("message"))
+                            .and_then(|v| v.as_str())
+                    })
             })
             .unwrap_or("UNKNOWN")
             .to_string();
@@ -450,6 +453,32 @@ mod tests {
                 assert_eq!(code, "40001");
                 assert!(message.contains("name"));
                 assert!(message.contains("obrigatório"));
+            }
+            other => panic!("esperado Api, obtido {other}"),
+        }
+    }
+
+    #[test]
+    fn parse_error_body_error_messages_without_code() {
+        let body = r#"{
+            "error_messages": [
+                {
+                    "message": "exp_year_is_invalid",
+                    "description": "Parameter 'exp_year' has an invalid value, see documentation.",
+                    "parameter_name": "exp_year"
+                }
+            ]
+        }"#;
+        match parse_error_body(400, body) {
+            PagBankError::Api {
+                status,
+                code,
+                message,
+            } => {
+                assert_eq!(status, 400);
+                assert_eq!(code, "exp_year_is_invalid");
+                assert!(message.contains("exp_year"));
+                assert!(message.contains("invalid value"));
             }
             other => panic!("esperado Api, obtido {other}"),
         }

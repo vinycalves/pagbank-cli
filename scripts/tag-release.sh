@@ -3,7 +3,7 @@ set -euo pipefail
 
 if [ $# -ne 1 ]; then
   echo "Uso: $0 <versão>"
-  echo "Exemplo: $0 0.2.0"
+  echo "Exemplo: $0 0.3.0"
   exit 1
 fi
 

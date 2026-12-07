@@ -27,6 +27,8 @@ pub struct Charge {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub qr_codes: Option<Vec<QrCode>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub qr_code: Option<QrCode>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub links: Option<Vec<Link>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub splits: Option<Split>,
@@ -42,6 +44,8 @@ pub struct Charge {
     pub sub_merchant: Option<super::order::SubMerchant>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notification_urls: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -77,7 +81,11 @@ pub struct ChargeInterest {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PaymentResponse {
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "de_string_or_int_opt",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub code: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
@@ -164,6 +172,8 @@ pub struct Recurring {
 pub struct Card {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub encrypted: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub number: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -273,6 +283,17 @@ pub struct Pix {
     pub holder: Option<PixHolder>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notification_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expiration_date: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub jsr: Option<Jsr>,
+}
+
+/// Vínculo de Pix Biometria (`charges.payment_method.pix.jsr`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Jsr {
+    pub enrollment_id: String,
+    pub user_tax_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -395,9 +416,23 @@ pub struct PayOrderRequest {
     pub payment_method: PaymentMethod,
 }
 
+/// Cartão validado e tokenizado pelo PagBank (`POST /tokens/cards`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CardStoreRequest {
-    pub card: Card,
+pub struct StoredCard {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub brand: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_digits: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_digits: Option<String>,
+    #[serde(default, deserialize_with = "de_string_to_i32_opt")]
+    pub exp_month: Option<i32>,
+    #[serde(default, deserialize_with = "de_string_to_i32_opt")]
+    pub exp_year: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub holder: Option<CardHolder>,
 }
 
 #[cfg(test)]
@@ -481,5 +516,110 @@ mod tests {
         let auth = method.authentication_method.unwrap();
         assert_eq!(auth.authentication_type.as_deref(), Some("THREEDS"));
         assert_eq!(auth.status.as_deref(), Some("AUTHENTICATED"));
+    }
+
+    #[test]
+    fn payment_response_code_accepts_string() {
+        let json = r#"{"code": "20000", "message": "SUCESSO"}"#;
+        let response: PaymentResponse = serde_json::from_str(json).unwrap();
+        assert_eq!(response.code.as_deref(), Some("20000"));
+    }
+
+    #[test]
+    fn payment_response_code_accepts_integer() {
+        let json = r#"{"code": 20000, "message": "SUCESSO"}"#;
+        let response: PaymentResponse = serde_json::from_str(json).unwrap();
+        assert_eq!(response.code.as_deref(), Some("20000"));
+    }
+
+    #[test]
+    fn payment_response_code_accepts_null() {
+        let json = r#"{"code": null, "message": "SUCESSO"}"#;
+        let response: PaymentResponse = serde_json::from_str(json).unwrap();
+        assert!(response.code.is_none());
+    }
+
+    #[test]
+    fn charge_qr_code_singular_deserialization() {
+        let json = r#"{
+            "id": "CHAR_1",
+            "status": "WAITING",
+            "payment_method": {"type": "PIX"},
+            "qr_code": {
+                "id": "QRCO_1",
+                "text": "000201010212...",
+                "links": [
+                    {"rel": "QRCODE.PNG", "href": "https://api.com/qrcode/1/png", "media": "image/png", "type": "GET"}
+                ]
+            }
+        }"#;
+        let charge: Charge = serde_json::from_str(json).unwrap();
+        let qr = charge.qr_code.unwrap();
+        assert_eq!(qr.id.as_deref(), Some("QRCO_1"));
+        assert_eq!(qr.text.as_deref(), Some("000201010212..."));
+        assert_eq!(qr.links.unwrap()[0].rel, "QRCODE.PNG");
+    }
+
+    #[test]
+    fn pix_jsr_biometria_serialization() {
+        let pix = Pix {
+            end_to_end_id: None,
+            holder: None,
+            notification_id: None,
+            expiration_date: Some("2026-08-04T17:29:00.000-03:00".to_string()),
+            jsr: Some(Jsr {
+                enrollment_id: "ENRO_xxx".to_string(),
+                user_tax_id: "76109277673".to_string(),
+            }),
+        };
+        let json = serde_json::to_value(&pix).unwrap();
+        assert_eq!(json["jsr"]["enrollment_id"], "ENRO_xxx");
+        assert_eq!(json["jsr"]["user_tax_id"], "76109277673");
+        assert_eq!(json["expiration_date"], "2026-08-04T17:29:00.000-03:00");
+    }
+
+    #[test]
+    fn card_encrypted_serialization() {
+        let card = Card {
+            id: None,
+            encrypted: Some("RiEoM77rz7Rz...".to_string()),
+            number: None,
+            network_token: None,
+            exp_month: None,
+            exp_year: None,
+            security_code: None,
+            store: None,
+            brand: None,
+            product: None,
+            first_digits: None,
+            last_digits: None,
+            holder: Some(CardHolder {
+                name: Some("Jose da Silva".to_string()),
+                tax_id: None,
+            }),
+            wallet: None,
+        };
+        let json = serde_json::to_value(&card).unwrap();
+        assert_eq!(json["encrypted"], "RiEoM77rz7Rz...");
+        assert!(json.get("number").is_none());
+    }
+
+    #[test]
+    fn stored_card_deserialization() {
+        let json = r#"{
+            "id": "CARD_4350C260",
+            "brand": "mastercard",
+            "first_digits": "559080",
+            "last_digits": "8129",
+            "exp_month": "04",
+            "exp_year": "2024",
+            "holder": {"name": "Jose da Silva"}
+        }"#;
+        let card: StoredCard = serde_json::from_str(json).unwrap();
+        assert_eq!(card.id.as_deref(), Some("CARD_4350C260"));
+        assert_eq!(card.brand.as_deref(), Some("mastercard"));
+        assert_eq!(card.exp_month, Some(4));
+        assert_eq!(card.exp_year, Some(2024));
+        assert_eq!(card.holder.unwrap().name.as_deref(), Some("Jose da Silva"));
     }
 }

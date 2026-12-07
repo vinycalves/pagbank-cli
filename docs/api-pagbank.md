@@ -81,10 +81,54 @@ Links entre Order e Account
 ### Passo a passo de um pedido PIX
 
 1. Criar uma `Account` para cada recebedor (se for usar split)
-2. Criar `Order` com `payment_method.type = "PIX"` e `qr_codes`
-3. API retorna QR code PIX (base64)
+2. Criar `Order` com `charges[].payment_method.type = "PIX"` e
+   `charges[].payment_method.pix.expiration_date` (validade do QR Code)
+3. API retorna o QR Code em `charges[].qr_code` (texto copia e cola) e as URLs
+   `QRCODE.PNG` / `QRCODE.BASE64` em `charges[].links`
 4. Comprador paga escaneando o QR code
 5. Webhook notifica o pagamento (ou consulta via GET)
+
+> O fluxo antigo com `qr_codes` no nível do pedido está marcado como depreciado
+> para PIX. Use `charges[].payment_method.pix.expiration_date`. O objeto
+> `qr_codes` continua sendo usado para o Pagar com PagBank (carteira digital).
+
+### Pix Biometria
+
+O PagBank passou a aceitar pagamentos PIX vinculados à biometria do pagador.
+O vínculo é criado fora da API Order e deve estar com status `AUTHORIZED`.
+
+```json
+{
+  "charges": [{
+    "amount": { "value": 10534, "currency": "BRL" },
+    "payment_method": {
+      "type": "PIX",
+      "pix": {
+        "expiration_date": "2026-08-04T17:29:00.000-03:00",
+        "jsr": {
+          "enrollment_id": "ENRO_xxx",
+          "user_tax_id": "76109277673"
+        }
+      }
+    }
+  }]
+}
+```
+
+| Comando CLI | Efeito |
+|-------------|--------|
+| `pb orders create ... --method pix --pix-enrollment-id ENRO_x --pix-user-tax-id CPF` | Cria pedido PIX Biometria |
+| `pb orders pay <order> --method pix --pix-enrollment-id ENRO_x --pix-user-tax-id CPF` | Paga pedido existente com Pix Biometria |
+
+### Pagar com PagBank (carteira digital)
+
+Pedido sem `charges`, apenas com `qr_codes` e `arrangements: ["PAGBANK"]`.
+O QR Code pode ser pago com saldo ou cartão de crédito à vista no app PagBank.
+
+| Comando CLI | Endpoint |
+|-------------|----------|
+| `pb orders create ... --method pagbank --qr-amount 130` | `POST /orders` |
+| `pb orders create ... --method pagbank --qr-expiration 2026-12-31T23:59:59-03:00` | `POST /orders` |
 
 ### Passo a passo de um pedido com cartão
 
@@ -92,6 +136,35 @@ Links entre Order e Account
 2. Criar `Order` sem pagamento
 3. Pagar via `POST /orders/{id}/pay` com dados do cartão
 4. Capturar se for autorização em 2 etapas
+
+---
+
+## Checkout
+
+Página de pagamento hospedada pelo PagBank. O contrato atual exige `items` e
+trabalha com objetos de método de pagamento (não apenas strings).
+
+```
+POST /checkouts
+├── items[] (obrigatório)
+│   ├── name, quantity, unit_amount
+│   └── description?, image_url?
+├── customer + customer_modifiable (false exige dados completos)
+├── payment_methods[]: { type: CREDIT_CARD | DEBIT_CARD | BOLETO | PIX, brands? }
+├── shipping: FIXED | FREE | CALCULATE (+ amount quando FIXED)
+├── additional_amount / discount_amount
+├── soft_descriptor
+├── redirect_url / return_url / redirect_waiting_time
+├── notification_urls / payment_notification_urls
+└── expiration_date (padrão: criação + 2 horas)
+```
+
+| Comando CLI | Endpoint |
+|-------------|----------|
+| `pb checkouts create --item Produto --item-amount 500 --payment-methods PIX,BOLETO` | `POST /checkouts` |
+| `pb checkouts get <id>` | `GET /checkouts/{id}` |
+| `pb checkouts activate <id>` | `POST /checkouts/{id}/activate` |
+| `pb checkouts deactivate <id>` | `POST /checkouts/{id}/deactivate` |
 
 ---
 
@@ -196,13 +269,39 @@ Usadas para criptografar dados de cartão no frontend (checkout transparente).
 
 ```
 1. POST /public-keys → gera par de chaves
-2. Retorna: { id, public_key, status }
+2. Retorna: { public_key, created_at }
 3. Usa a chave pública para criptografar card.number no frontend
 4. Envia o card.number criptografado na criação do pedido
 5. PagBank descriptografa no backend
 
-Tipo: CARD (cartão), WEB, ANDROID, IOS
+Tipos atuais: `card` (criptografia de cartão e 3DS) e `webhook`
+(validação de autenticidade das notificações). A consulta e a alteração usam
+o tipo no caminho: `GET/PUT /public-keys/{type}`.
 ```
+
+---
+
+## Tokenização de Cartão
+
+Valida e armazena um cartão no PagBank para uso futuro.
+
+```
+POST /tokens/cards
+├── Integrador PCI: number, exp_month, exp_year, security_code, holder
+├── Integrador sem PCI: encrypted (criptograma gerado com a chave pública)
+└── Resposta: id, brand, first_digits, last_digits, exp_month, exp_year, holder
+
+Armazenamento no pedido
+└── payment_method.card.store = true → token em payment_method.card.id
+```
+
+> O endpoint antigo `POST /cards` foi substituído por `POST /tokens/cards` e o
+> corpo da requisição é plano (sem o invólucro `card`).
+
+| Comando CLI | Endpoint |
+|-------------|----------|
+| `pb orders card-store --number 4111... --exp-month 12 --exp-year 2027 --security-code 123 --holder-name "Jose"` | `POST /tokens/cards` |
+| `pb orders card-store --encrypted CRIPTOGRAMA --holder-name "Jose"` | `POST /tokens/cards` |
 
 ---
 
@@ -231,11 +330,22 @@ Eventos comuns
 ├── SUBSCRIPTION.CANCELED → assinatura cancelada
 └── CLUBPAG.PURCHASE  → compra ClubPag
 
-Verificação de autenticidade
+Verificação de autenticidade (modelo antigo)
 ├── Header: x-authenticity-token
 ├── Algoritmo: SHA-256("{token}-{payload_raw}")
 └── Comando: pb webhooks verify --token X --signature Y payload.json
+
+Verificação de autenticidade (modelo atual)
+├── Header: x-payload-signature (uma ou mais assinaturas Base64)
+├── Algoritmo: ECDSA P-256 com SHA-256 (SHA256withECDSA)
+├── Chave: GET /public-keys?type=webhook (pb keys get webhook)
+├── Payload: corpo bruto, sem reformatar o JSON
+└── Comando: pb webhooks verify-ecdsa --public-key "$CHAVE" --signature "$SIG" payload.json
 ```
+
+> No modelo atual, basta que uma das assinaturas recebidas em
+> `x-payload-signature` seja válida. O token da conta não participa do cálculo;
+> ele autentica apenas a consulta/renovação da chave pública.
 
 ---
 
@@ -288,7 +398,7 @@ CRUD
 ```
 
 > Antes de criar a preferência, crie uma chave pública do tipo `webhook`
-> (`pb keys create --type WEB`) para validar a autenticidade das notificações.
+> (`pb keys create --type webhook`) para validar a autenticidade das notificações.
 
 | Comando CLI | Endpoint |
 |-------------|----------|
@@ -366,9 +476,9 @@ Resposta
 
 | Comando CLI | Endpoint | Descrição |
 |------------|----------|-----------|
-| `pb keys create --type CARD` | `POST /public-keys` | Criar chave pública |
-| `pb keys get <id>` | `GET /public-keys/{id}` | Consultar chave |
-| `pb keys update <id>` | `PUT /public-keys/{id}` | Alterar chave |
+| `pb keys create --type card` | `POST /public-keys` | Criar chave pública |
+| `pb keys get <type>` | `GET /public-keys/{type}` | Consultar chave (card/webhook) |
+| `pb keys update <type>` | `PUT /public-keys/{type}` | Regenerar chave (card/webhook) |
 | `pb connect app-create` | `POST /oauth2/application` | Criar app Connect |
 | `pb connect app-get <id>` | `GET /oauth2/application/{id}` | Consultar app |
 | `pb connect authorize` | `GET /oauth2/authorize` | Gerar URL de autorização |
@@ -379,16 +489,17 @@ Resposta
 | `pb certs create` | `POST /certificates` | Criar certificado mTLS |
 | `pb accounts create` | `POST /accounts` | Criar conta (seller) |
 | `pb accounts get <id>` | `GET /accounts/{id}` | Consultar conta |
-| `pb orders create` | `POST /orders` | Criar pedido (pix, cartão, etc.) |
+| `pb orders create` | `POST /orders` | Criar pedido (pix, pagbank, cartão, etc.) |
 | `pb orders get <id>` | `GET /orders/{id}` | Consultar pedido |
+| `pb orders charge <charge_id>` | `GET /charges/{charge_id}` | Consultar pagamento (cobrança) |
 | `pb orders list` | `GET /orders?charge_id=` | Listar pedidos |
 | `pb orders pay <id>` | `POST /orders/{id}/pay` | Pagar pedido |
 | `pb orders split <id>` | `GET /orders/{id}/splits` | Consultar split |
 | `pb orders split-release <id>` | `POST /orders/{id}/splits/release` | Liberar custódia |
-| `pb orders capture <id>` | `POST /charges/{id}/capture` | Capturar |
-| `pb orders cancel <id>` | `POST /charges/{id}/cancel` | Cancelar |
+| `pb orders capture <id> [--amount]` | `POST /charges/{id}/capture` | Capturar (total ou parcial) |
+| `pb orders cancel <id> [--amount]` | `POST /charges/{id}/cancel` | Cancelar/estornar (total ou parcial) |
 | `pb orders fees <id>` | `GET /charges/{id}/costs` | Consultar taxas |
-| `pb orders card-store` | `POST /cards` | Armazenar cartão |
+| `pb orders card-store` | `POST /tokens/cards` | Validar/armazenar cartão |
 | `pb orders 3ds-session` | `POST /checkout-sdk/sessions` | Criar sessão 3DS |
 | `pb checkouts create` | `POST /checkouts` | Criar checkout |
 | `pb checkouts get <id>` | `GET /checkouts/{id}` | Consultar checkout |
@@ -453,4 +564,5 @@ Resposta
 | `pb transfers get <id>` | `GET /transfers/{id}` | Consultar transferência |
 | `pb transfers list` | `GET /transfers` | Listar transferências |
 | `pb edi movements --type --date` | `GET /movement/v3.00/{tipo}/{data}` | Extrato EDI |
-| `pb webhooks verify` | — (offline) | Verificar assinatura SHA-256 |
+| `pb webhooks verify` | — (offline) | Verificar assinatura SHA-256 (modelo antigo) |
+| `pb webhooks verify-ecdsa` | — (offline) | Verificar `x-payload-signature` (ECDSA P-256) |
