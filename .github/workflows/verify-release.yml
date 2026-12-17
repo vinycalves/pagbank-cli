@@ -4,8 +4,8 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Versão a verificar (ex: 0.2.0)"
-        required: true
+        description: "Versão a verificar (padrão: última release)"
+        required: false
   schedule:
     # Todo dia às 12:00 UTC confere a última release nos quatro canais.
     - cron: "0 12 * * *"
@@ -16,20 +16,28 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v5
 
       - name: Resolver versão
         id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
-          if [ -n "${{ inputs.version }}" ]; then
-            echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          if [ -n "$INPUT_VERSION" ]; then
+            VERSION="$INPUT_VERSION"
           else
-            TAG=$(curl -fsSL -A "verify-release" \
-              "https://api.github.com/repos/${{ github.repository }}/releases/latest" \
-              | jq -r '.tag_name')
-            echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+            TAG="$(gh api "repos/${{ github.repository }}/releases/latest" --jq '.tag_name')"
+            VERSION="${TAG#v}"
           fi
+          if [ -z "$VERSION" ]; then
+            echo "ERRO: não foi possível resolver a versão da última release" >&2
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Verificar GitHub Release, crates.io, AUR e Homebrew
         run: ./scripts/verify-release.sh "${{ steps.version.outputs.version }}"

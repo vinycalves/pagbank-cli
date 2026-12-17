@@ -23,7 +23,17 @@ ok() { echo "✅ $*"; }
 fail() { echo "❌ $*"; FAILURES=$((FAILURES + 1)); }
 
 # --- GitHub Release ---
-if RELEASE_JSON=$(curl -fsSL -A "$UA" "https://api.github.com/repos/$REPO/releases/tags/v$VERSION" 2>/dev/null); then
+# Usa GH_TOKEN quando disponível para evitar rate limit da API do GitHub.
+github_api() {
+  if [ -n "${GH_TOKEN:-}" ]; then
+    curl -fsSL -A "$UA" -H "Authorization: Bearer $GH_TOKEN" \
+      -H "X-GitHub-Api-Version: 2022-11-28" "$1" 2>/dev/null
+  else
+    curl -fsSL -A "$UA" "$1" 2>/dev/null
+  fi
+}
+
+if RELEASE_JSON=$(github_api "https://api.github.com/repos/$REPO/releases/tags/v$VERSION"); then
   ok "GitHub Release v$VERSION existe"
   ASSETS=$(echo "$RELEASE_JSON" | jq -r '.assets[].name')
   for asset in \
